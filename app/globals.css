@@ -1,0 +1,261 @@
+:root {
+  --bg: #f4f1ea;
+  --panel: #fffdf8;
+  --ink: #1f1b18;
+  --muted: #6b635a;
+  --line: #ded7c9;
+  --accent: #9c2b28; /* vermilion, like a hanko seal */
+  --accent-ink: #ffffff;
+  --radius: 10px;
+  --shadow: 0 1px 3px rgba(31, 27, 24, 0.08), 0 8px 24px rgba(31, 27, 24, 0.06);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    Helvetica, Arial, sans-serif;
+  line-height: 1.5;
+}
+
+.page {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 2rem 1.5rem 4rem;
+}
+
+.page__header h1 {
+  margin: 0 0 0.25rem;
+  font-size: 1.6rem;
+  letter-spacing: -0.01em;
+}
+
+.page__header p {
+  margin: 0 0 1.5rem;
+  color: var(--muted);
+  max-width: 60ch;
+}
+
+/* Layout: sidebar + stage */
+.converter {
+  display: grid;
+  grid-template-columns: 320px 1fr;
+  gap: 1.5rem;
+  align-items: start;
+}
+
+@media (max-width: 860px) {
+  .converter {
+    grid-template-columns: 1fr;
+  }
+}
+
+.converter__sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  position: sticky;
+  top: 1rem;
+}
+
+.converter__meta {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+/* Dropzone */
+.dropzone {
+  border: 2px dashed var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  padding: 1.5rem 1rem;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.dropzone--active {
+  border-color: var(--accent);
+  background: #fff6f5;
+}
+
+.dropzone__inner {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.dropzone__inner strong {
+  font-size: 0.95rem;
+}
+
+.dropzone__inner span {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.dropzone__error {
+  color: var(--accent);
+  font-size: 0.8rem;
+  margin: 0.5rem 0 0;
+}
+
+/* Settings panel */
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 1rem;
+  box-shadow: var(--shadow);
+}
+
+.panel__group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.panel__group + .panel__group {
+  border-top: 1px solid var(--line);
+  padding-top: 1rem;
+}
+
+.panel__title {
+  margin: 0;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.control {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.control__label {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+
+.control__label output {
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.control__hint {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+input[type="range"] {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+/* Export button */
+.converter__export {
+  border: none;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 0.9rem;
+  font-weight: 600;
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition: opacity 0.15s, transform 0.05s;
+}
+
+.converter__export:hover:not(:disabled) {
+  opacity: 0.92;
+}
+
+.converter__export:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.converter__export:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Stage / preview */
+.converter__stage {
+  min-height: 320px;
+}
+
+.converter__empty {
+  display: grid;
+  place-items: center;
+  min-height: 320px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--muted);
+}
+
+.preview {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+}
+
+@media (max-width: 640px) {
+  .preview {
+    grid-template-columns: 1fr;
+  }
+}
+
+.preview__pane {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.preview__pane figcaption {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.preview__spinner {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.preview__frame {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+  box-shadow: var(--shadow);
+  display: grid;
+  place-items: center;
+}
+
+.preview__frame canvas {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
