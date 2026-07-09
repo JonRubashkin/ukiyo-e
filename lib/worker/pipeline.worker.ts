@@ -1,5 +1,5 @@
 /// <reference lib="webworker" />
-import { runPipeline } from "../pipeline/runPipeline";
+import { runPipeline, type OutputMode } from "../pipeline/runPipeline";
 import type { Settings } from "../pipeline/types";
 
 /**
@@ -16,10 +16,11 @@ interface RequestMessage {
   buffer: ArrayBuffer;
   settings: Settings;
   reportProgress: boolean;
+  outputMode?: OutputMode;
 }
 
 self.onmessage = (e: MessageEvent<RequestMessage>) => {
-  const { jobId, width, height, buffer, settings, reportProgress } = e.data;
+  const { jobId, width, height, buffer, settings, reportProgress, outputMode } = e.data;
 
   const input = new ImageData(new Uint8ClampedArray(buffer), width, height);
 
@@ -28,7 +29,7 @@ self.onmessage = (e: MessageEvent<RequestMessage>) => {
         (self as unknown as Worker).postMessage({ type: "progress", jobId, fraction })
     : undefined;
 
-  const result = runPipeline(input, settings, onProgress);
+  const result = runPipeline(input, settings, { onProgress, outputMode });
 
   (self as unknown as Worker).postMessage(
     {

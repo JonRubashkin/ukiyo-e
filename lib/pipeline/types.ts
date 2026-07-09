@@ -18,16 +18,52 @@
  * eventually a processing-mode switch) without reshaping existing state.
  */
 export interface Settings {
+  preadjust: {
+    /** Saturation shift (−100…+100) applied before quantization. */
+    saturation: number;
+    /** Brightness shift (−100…+100) applied before quantization. */
+    brightness: number;
+  };
+  smoothing: {
+    /**
+     * Smoothing strength (0–100). Drives the bilateral radius and range sigma:
+     * higher = flatter regions and fewer spurious micro-edges reach detection.
+     */
+    strength: number;
+  };
   colors: {
     /** Number of flat colors in the quantized output (4–16, integer). */
     count: number;
   };
+  palette: {
+    /**
+     * Palette preset id (see lib/pipeline/palettes.ts). "auto" = clusters keep
+     * their own colors; any other id snaps clusters to that preset's swatches.
+     */
+    preset: string;
+  };
   line: {
     /**
-     * Line weight / edge threshold (0–100). Higher = only strong edges
-     * survive, but the surviving strokes are drawn bolder.
+     * Edge sensitivity (0–100). Drives the hysteresis thresholds only. Low =
+     * only strong contours survive (classic ukiyo-e); high = fine texture edges.
      */
-    weight: number;
+    detail: number;
+    /**
+     * Stroke boldness (0–100). Drives the dilation radius only, so thick lines
+     * can be combined with low detail without fusing dense edges into blobs.
+     */
+    thickness: number;
+    /**
+     * Speckle cleanup (0–100). Minimum size an isolated edge fragment must
+     * reach to survive; higher drops larger stray specks.
+     */
+    speckle: number;
+  };
+  ink: {
+    /** Line ink darkness (0–100). Higher renders the linework darker. */
+    darkness: number;
+    /** Line ink warmth (0–100). 0 = cool neutral black; 100 = warm sumi brown. */
+    warmth: number;
   };
   quantize: {
     /**
@@ -38,6 +74,9 @@ export interface Settings {
     flatness: number;
   };
 }
+
+/** Value type for a single setting: sliders are numbers, selects are strings. */
+export type SettingValue = number | string;
 
 /**
  * Read-only context threaded through every stage. Holds intermediate buffers
@@ -63,14 +102,30 @@ export type PipelineStage = (
   ctx: StageContext
 ) => ImageData;
 
-/** Metadata describing one slider, used to render the settings panel. */
+/** One selectable option for a `select` control. */
+export interface SettingOption {
+  value: string;
+  label: string;
+}
+
+/**
+ * Metadata describing one control, used to render the settings panel. A control
+ * is either a numeric `slider` (default) or a `select` dropdown — the panel is
+ * generic over `kind`, so the future processing-mode switch is just another
+ * select with no new JSX.
+ */
 export interface SettingControl {
-  /** Dotted path into Settings, e.g. "colors.count". */
+  /** Dotted path into Settings, e.g. "colors.count" or "palette.preset". */
   path: string;
   label: string;
-  min: number;
-  max: number;
-  step: number;
+  /** Control kind. Defaults to "slider" when omitted. */
+  kind?: "slider" | "select";
+  /** Slider bounds (required for kind "slider"). */
+  min?: number;
+  max?: number;
+  step?: number;
+  /** Options (required for kind "select"). */
+  options?: SettingOption[];
   /** Optional helper text shown under the control. */
   hint?: string;
 }

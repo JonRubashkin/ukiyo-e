@@ -76,28 +76,57 @@ Never scale a preview up for export — export always re-runs on the original.
 Size-dependent parameters (smoothing radius, speckle threshold, dilation)
 scale with the image dimensions so preview and export look consistent.
 
-## The four stages (in order)
+## The five stages (in order)
 
 1. **Smoothing** (`smoothing.ts`) — edge-preserving smoothing via a *separable
    bilateral approximation* (two 1D passes weighting by spatial distance and
    color difference). Runs first so edges aren't detected on photographic
    speckle, and feeds quantization so flat regions come out clean. Cached on
-   `ctx.smoothed`.
-2. **Edge extraction** (`edges.ts`) — Sobel gradient magnitude on the smoothed
-   luminance → **double-threshold hysteresis** (drops hairline noise) →
+   `ctx.smoothed`. The `smoothing.strength` setting scales both the bilateral
+   radius and the range sigma.
+2. **Edge extraction** (`edges.ts`) — Sobel gradient (magnitude **and
+   direction**) on the smoothed luminance → **non-maximum suppression** (thins
+   the multi-pixel gradient ridges to single-pixel edges along the gradient
+   direction) → **double-threshold hysteresis** (drops hairline noise) →
    **minimum-region filter** (removes stray specks) → **dilation** for bold
-   strokes. The single `line.weight` setting controls both sensitivity
-   (threshold) and stroke thickness (dilation radius). Writes `ctx.edgeMask`.
-3. **Color quantization** (`quantize.ts`) — reduces the smoothed image to N flat
+   strokes. NMS is what makes stroke width a *controlled* dilation choice
+   instead of an accident of gradient width, so the three settings are fully
+   decoupled: `line.detail` drives the hysteresis thresholds (sensitivity),
+   `line.thickness` drives the dilation radius (boldness), and `line.speckle`
+   drives the minimum-region size (cleanup). This is why thick lines + low
+   detail no longer fuse dense features (eyes) into blobs. Writes `ctx.edgeMask`.
+3. **Pre-adjust** (`preadjust.ts`) — a cheap per-pixel saturation/brightness
+   tweak on the smoothed image. Runs *after* edges (so linework is unaffected)
+   and overwrites `ctx.smoothed`, so it changes which colors k-means finds.
+   Pass-through when both controls are neutral (`preadjust.saturation`,
+   `preadjust.brightness`, each −100…+100).
+4. **Color quantization** (`quantize.ts`) — reduces the smoothed image to N flat
    colors using **k-means++ in Oklab** (a perceptual space — avoids the muddy
    colors and banding of RGB quantization). Trained on a stratified pixel sample
    for speed, then every pixel is assigned to its nearest centroid. The
    `quantize.flatness` setting blends each pixel between its original and its
    cluster color. **No dithering by default** — ukiyo-e wants flat regions.
-4. **Composite** (`composite.ts`) — lays the ink mask over the flat color
-   regions (warm sumi-black) to produce the final woodblock-print look.
+   **Palette presets** (`palette.preset`): when a preset is active, clustering
+   still runs in Oklab, but each cluster's color is snapped to the nearest
+   preset swatch (also in Oklab), so region shapes follow the photo while the
+   output uses only the preset's pigments. The effective color count is capped
+   at the palette size — never inventing colors the palette lacks. Presets are
+   plain data in `lib/pipeline/palettes.ts`.
+5. **Composite** (`composite.ts`) — lays the ink mask over the flat color
+   regions to produce the final woodblock-print look. The ink color is derived
+   from `ink.darkness` (base grey level) and `ink.warmth` (cool neutral black ↔
+   warm sumi brown) rather than hardcoded.
 
 Color-space math lives in `lib/pipeline/color.ts` (sRGB ↔ linear ↔ Oklab).
+
+### Debug view (raw edge mask)
+
+`runPipeline(input, settings, { outputMode })` accepts `outputMode: "mask"`,
+which returns a black-on-white rendering of the post-cleanup `ctx.edgeMask`
+(pre-composite) instead of the finished frame — a power-user diagnostic for
+tuning the line controls. The worker forwards `outputMode`, `usePipeline`
+threads it through `runPreview`, and `PreviewPane` exposes a small
+**result / edge mask** toggle. Export always uses `"result"`.
 
 ## Settings object
 
@@ -107,17 +136,25 @@ slot in cleanly:
 
 ```ts
 interface Settings {
-  colors:   { count: number };     // 4–16 flat colors
-  line:     { weight: number };    // 0–100 edge sensitivity + stroke thickness
-  quantize: { flatness: number };  // 0–100 region flattening strength
+  preadjust: { saturation: number; brightness: number }; // each −100…+100
+  smoothing: { strength: number };                        // 0–100
+  colors:    { count: number };                           // 4–16 flat colors
+  palette:   { preset: string };                          // preset id ("auto" = off)
+  line:      { detail: number; thickness: number; speckle: number }; // each 0–100
+  ink:       { darkness: number; warmth: number };        // each 0–100
+  quantize:  { flatness: number };                        // 0–100 region flattening
 }
 ```
 
 The settings **panel is data-driven**: `SETTING_GROUPS` in `settings.ts`
-declares the sections and sliders, and `SettingsPanel.tsx` renders from it.
-**Add a Phase 2 control by appending to `SETTING_GROUPS`** and extending the
-`Settings` shape — no new JSX. `getSetting`/`setSetting` read and immutably
-update by dotted path.
+declares the sections and controls, and `SettingsPanel.tsx` renders from it.
+Each control has a `kind` — `"slider"` (default) or `"select"` (a dropdown with
+`options`). The select is generic (not palette-specific), so the future
+processing-mode switch is just another select. **Add a control by appending to
+`SETTING_GROUPS`** and extending the `Settings` shape — no new JSX.
+`getSetting`/`setSetting` read and immutably update by dotted path and carry a
+`SettingValue = number | string`. Panel section order: Pre-adjust · Smoothing ·
+Colors (with the palette select) · Lines · Ink · Flattening.
 
 ## Data flow
 
@@ -138,14 +175,23 @@ Slider input is **debounced** (~150ms) and **stale results are dropped**
 redundant renders. Only one full-resolution buffer is materialized at a time,
 and the source `ImageBitmap` is `close()`d when replaced or unmounted.
 
+## Shipped since session 1
+
+- **Line quality (NMS)** — non-maximum suppression in stage 2 thins gradient
+  ridges so stroke width is a controlled dilation choice; `line.weight` is
+  replaced by decoupled `line.detail` / `line.thickness` / `line.speckle`.
+- **Historical palette presets** — `palette.preset` snaps clusters to a curated
+  period palette (`lib/pipeline/palettes.ts`), capping the effective color count
+  at the palette size.
+- **More user controls** — `smoothing.strength`, `ink.darkness`/`ink.warmth`,
+  and a `preadjust` stage (`saturation`/`brightness`).
+- **Debug view** — a result / edge-mask preview toggle (`outputMode: "mask"`).
+
 ## Phase 2 roadmap
 
 Planned features (not yet built). The architecture above is designed so these
 slot in without rewrites:
 
-- **Historical palette presets** — curated period palettes (e.g. Edo-era
-  pigments). Adds a `palette` settings group and either constrains quantization
-  centroids or maps clusters to preset colors.
 - **Washi paper texture** — subtle paper grain overlay. New stage after
   composite; texture controls as a settings group.
 - **Misregistration effects** — slight per-color-plate offset mimicking hand
@@ -155,7 +201,9 @@ slot in without rewrites:
 - **Decorative elements** — seals (hanko), cartouches, and borders. Composited
   as later stages / overlays with their own settings group.
 - **Processing-mode switch** — a top-level mode selector in `Settings` choosing
-  between pipeline variants; the grouped settings shape already anticipates this.
+  between pipeline variants. The grouped settings shape and the generic
+  `kind: "select"` control (introduced for the palette dropdown) already provide
+  the precedent — this is another select plus a branch in `STAGES` selection.
 
 When adding a stage: write it as a `PipelineStage` in `lib/pipeline/`, insert it
 into `STAGES` at the correct position, add any new settings to the `Settings`
