@@ -173,6 +173,23 @@ input[type="range"] {
   accent-color: var(--accent);
 }
 
+.control__select {
+  width: 100%;
+  font: inherit;
+  font-size: 0.9rem;
+  padding: 0.4rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.control__select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 /* Export button */
 .converter__export {
   border: none;
@@ -237,6 +254,41 @@ input[type="range"] {
   font-size: 0.8rem;
   font-weight: 600;
   color: var(--muted);
+}
+
+.preview__caption {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 1.6rem;
+}
+
+.preview__viewmode {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.preview__viewmode button {
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 0.2rem 0.55rem;
+  border: none;
+  background: var(--panel);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.preview__viewmode button + button {
+  border-left: 1px solid var(--line);
+}
+
+.preview__viewmode button.is-active {
+  background: var(--accent);
+  color: var(--accent-ink);
 }
 
 .preview__spinner {

@@ -5,16 +5,25 @@ import type { PipelineStage } from "./types";
  *
  * Runs on the SMOOTHED image (from ctx) so we detect real contours instead of
  * photographic speckle. Steps:
- *   1. luminance -> Sobel gradient magnitude
- *   2. double-threshold hysteresis (strong seeds grow into connected weak
+ *   1. luminance -> Sobel gradient (magnitude + direction)
+ *   2. non-maximum suppression: thin the multi-pixel gradient ridges to
+ *      single-pixel edges along the gradient direction, so final thickness is a
+ *      controlled dilation choice rather than an accident of gradient width
+ *   3. double-threshold hysteresis (strong seeds grow into connected weak
  *      pixels) to keep coherent contours and drop hairline noise
- *   3. minimum-region filter: discard connected edge fragments below a few
- *      pixels, removing leftover stray specks
- *   4. dilation by a weight-driven radius to make the surviving strokes bold
+ *   4. minimum-region filter: discard connected edge fragments below a size,
+ *      removing leftover stray specks
+ *   5. dilation by a thickness-driven radius to make the surviving strokes bold
  *
- * The single `line.weight` setting drives both sensitivity (threshold) and
- * stroke thickness (dilation radius). The raw ink mask is stored on ctx for the
- * composite stage; the returned ImageData is a standalone black-on-white view.
+ * Three settings drive this stage independently:
+ *   - `line.detail`     -> hysteresis thresholds (sensitivity)
+ *   - `line.thickness`  -> dilation radius (stroke boldness)
+ *   - `line.speckle`    -> minimum-region size (cleanup)
+ * Decoupling thresholds from dilation is what lets thick lines coexist with low
+ * detail without dense features (eyes) fusing into solid blobs.
+ *
+ * The raw ink mask is stored on ctx for the composite stage; the returned
+ * ImageData is a standalone black-on-white view.
  */
 
 function toGray(data: Uint8ClampedArray, width: number, height: number): Float32Array {
@@ -26,8 +35,16 @@ function toGray(data: Uint8ClampedArray, width: number, height: number): Float32
   return gray;
 }
 
-function sobelMagnitude(gray: Float32Array, width: number, height: number): Float32Array {
+interface Gradient {
+  mag: Float32Array;
+  gx: Float32Array;
+  gy: Float32Array;
+}
+
+function sobel(gray: Float32Array, width: number, height: number): Gradient {
   const mag = new Float32Array(width * height);
+  const gxA = new Float32Array(width * height);
+  const gyA = new Float32Array(width * height);
   for (let y = 1; y < height - 1; y++) {
     for (let x = 1; x < width - 1; x++) {
       const i = y * width + x;
@@ -42,11 +59,54 @@ function sobelMagnitude(gray: Float32Array, width: number, height: number): Floa
 
       const gx = tl + 2 * ml + bl - (tr + 2 * mr + br);
       const gy = tl + 2 * tc + tr - (bl + 2 * bc + br);
+      gxA[i] = gx;
+      gyA[i] = gy;
       // Scale so a full 0->255 step saturates near 255.
       mag[i] = Math.min(255, Math.sqrt(gx * gx + gy * gy) / 4);
     }
   }
-  return mag;
+  return { mag, gx: gxA, gy: gyA };
+}
+
+/**
+ * Non-maximum suppression. Keeps a gradient magnitude only where it is a local
+ * maximum along the gradient direction (quantized to the nearest of 4 axes),
+ * thinning ridges to single-pixel-wide edges. Returns a new magnitude buffer.
+ */
+function nonMaxSuppress(grad: Gradient, width: number, height: number): Float32Array {
+  const { mag, gx, gy } = grad;
+  const out = new Float32Array(width * height);
+  for (let y = 1; y < height - 1; y++) {
+    for (let x = 1; x < width - 1; x++) {
+      const i = y * width + x;
+      const m = mag[i];
+      if (m === 0) continue;
+
+      // Gradient angle folded into [0,180); pick the two neighbors that
+      // straddle the pixel along the gradient direction.
+      let deg = (Math.atan2(gy[i], gx[i]) * 180) / Math.PI;
+      if (deg < 0) deg += 180;
+
+      let n1: number;
+      let n2: number;
+      if (deg < 22.5 || deg >= 157.5) {
+        n1 = mag[i - 1]; // E–W
+        n2 = mag[i + 1];
+      } else if (deg < 67.5) {
+        n1 = mag[i - width + 1]; // NE–SW
+        n2 = mag[i + width - 1];
+      } else if (deg < 112.5) {
+        n1 = mag[i - width]; // N–S
+        n2 = mag[i + width];
+      } else {
+        n1 = mag[i - width - 1]; // NW–SE
+        n2 = mag[i + width + 1];
+      }
+
+      out[i] = m >= n1 && m >= n2 ? m : 0;
+    }
+  }
+  return out;
 }
 
 /** Hysteresis threshold: strong seeds flood-fill into connected weak pixels. */
@@ -158,20 +218,36 @@ function dilate(
 export const edgeStage: PipelineStage = (input, settings, ctx) => {
   const source = ctx.smoothed ?? input;
   const { width, height } = source;
-  const t = settings.line.weight / 100; // 0..1
+
+  const detail = Math.max(0, Math.min(1, settings.line.detail / 100));
+  const thickness = Math.max(0, Math.min(1, settings.line.thickness / 100));
+  const speckle = Math.max(0, Math.min(1, settings.line.speckle / 100));
 
   const gray = toGray(source.data, width, height);
-  const mag = sobelMagnitude(gray, width, height);
+  const grad = sobel(gray, width, height);
+  // Thin ridges to 1px BEFORE thresholding, so dilation is the only source of
+  // stroke width and dense features don't merge.
+  const thin = nonMaxSuppress(grad, width, height);
 
-  // Higher weight -> lower threshold (more sensitive) AND thicker strokes.
-  const high = 70 - t * 45; // 70 (weight 0) .. 25 (weight 100)
+  // Detail lowers the thresholds (admits finer edges). Operates on thinned
+  // ridges, whose peak magnitudes are unchanged, so these map like the old
+  // single-slider thresholds. `low` stays generous to keep contours connected
+  // now that fewer neighbors survive NMS.
+  const high = 52 - detail * 38; // detail 0: 52 .. detail 100: 14
   const low = high * 0.4;
-  const dilateRadius = Math.round(t * 2); // 0..2 px on the processed image
 
-  const edge = hysteresis(mag, width, height, low, high);
-  // Scale the speck threshold with resolution so it means the same thing on
-  // preview and full-res.
-  const minSize = Math.max(4, Math.round((Math.min(width, height) / 900) * 6));
+  // Thickness -> dilation radius, scaled with resolution so preview and export
+  // strokes look the same. Preview (~900px min dim) tops out at ~3px; larger
+  // exports get proportionally bolder.
+  const minDim = Math.min(width, height);
+  const thickScale = Math.max(1, minDim / 900);
+  const dilateRadius = Math.round(thickness * 3 * thickScale);
+
+  const edge = hysteresis(thin, width, height, low, high);
+
+  // Speckle threshold, also scaled with resolution. Thinned lines have far
+  // fewer pixels than the old fat ridges, so the base size is small.
+  const minSize = Math.max(1, Math.round(thickScale * (2 + speckle * 26)));
   removeSpecks(edge, width, height, minSize);
 
   const ink = dilate(edge, width, height, dilateRadius);

@@ -1,5 +1,6 @@
 import type { PipelineStage } from "./types";
 import { rgbToOklab, oklabToRgb, type Oklab } from "./color";
+import { getPalette, hexToRgb } from "./palettes";
 
 /**
  * Stage 3 — color quantization to N flat colors.
@@ -14,6 +15,12 @@ import { rgbToOklab, oklabToRgb, type Oklab } from "./color";
  * The `flatness` setting blends each pixel between its original (smoothed)
  * color and its cluster color: 100 = perfectly flat regions, lower keeps some
  * of the original variation. No dithering — ukiyo-e wants flat areas.
+ *
+ * Palette presets (`palette.preset`): when a preset is active we still cluster
+ * the image in Oklab as usual, but each cluster's display color is snapped to
+ * the nearest preset swatch (also in Oklab), so region shapes follow the photo
+ * while the output uses only the preset's pigments. The effective color count
+ * is capped at the palette size — we never invent colors the palette lacks.
  */
 
 const MAX_SAMPLES = 15000;
@@ -153,18 +160,50 @@ function refine(samples: Float32Array, centroids: Float32Array, k: number): void
 export const quantizeStage: PipelineStage = (input, settings, ctx) => {
   const source = ctx.smoothed ?? input;
   const { width, height, data } = source;
-  const k = Math.max(2, Math.round(settings.colors.count));
   const flat = Math.max(0, Math.min(1, settings.quantize.flatness / 100));
+
+  // With a preset active, the effective color count is capped at the palette
+  // size — we never cluster to more colors than the palette can honor.
+  const preset = getPalette(settings.palette.preset);
+  const presetColors = preset && preset.colors.length > 0 ? preset.colors : null;
+  let k = Math.max(2, Math.round(settings.colors.count));
+  if (presetColors) k = Math.min(k, presetColors.length);
 
   const samples = sampleOklab(data);
   const centroids = seedPlusPlus(samples, k);
   refine(samples, centroids, k);
 
-  // Precompute each centroid's sRGB so per-pixel assignment is cheap.
+  // Build each cluster's display sRGB. Auto mode uses the centroid color; with
+  // a preset, snap the centroid to its nearest swatch in Oklab (two clusters
+  // may snap to the same swatch — that is fine, they simply share a color).
   const palette: [number, number, number][] = [];
-  for (let c = 0; c < k; c++) {
-    const cc = c * 3;
-    palette.push(oklabToRgb(centroids[cc], centroids[cc + 1], centroids[cc + 2]));
+  if (presetColors) {
+    const swatchLab = presetColors.map((hex) => {
+      const [r, g, b] = hexToRgb(hex);
+      const lab: Oklab = { L: 0, a: 0, b: 0 };
+      rgbToOklab(r, g, b, lab);
+      return lab;
+    });
+    const swatchRgb = presetColors.map((hex) => hexToRgb(hex));
+    for (let c = 0; c < k; c++) {
+      const cc = c * 3;
+      let best = 0;
+      let bestD = Infinity;
+      for (let s = 0; s < swatchLab.length; s++) {
+        const sw = swatchLab[s];
+        const d = dist2(centroids[cc], centroids[cc + 1], centroids[cc + 2], sw.L, sw.a, sw.b);
+        if (d < bestD) {
+          bestD = d;
+          best = s;
+        }
+      }
+      palette.push(swatchRgb[best]);
+    }
+  } else {
+    for (let c = 0; c < k; c++) {
+      const cc = c * 3;
+      palette.push(oklabToRgb(centroids[cc], centroids[cc + 1], centroids[cc + 2]));
+    }
   }
 
   const out = new Uint8ClampedArray(data.length);

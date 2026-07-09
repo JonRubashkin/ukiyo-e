@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Settings } from "../pipeline/types";
+import type { OutputMode } from "../pipeline/runPipeline";
 
 /**
  * React hook that owns the pipeline Web Worker.
@@ -69,7 +70,7 @@ export function usePipeline() {
     (
       input: ImageData,
       settings: Settings,
-      opts?: { onProgress?: (f: number) => void }
+      opts?: { onProgress?: (f: number) => void; outputMode?: OutputMode }
     ): Promise<ImageData> => {
       const worker = workerRef.current;
       if (!worker) return Promise.reject(new Error("worker not ready"));
@@ -87,6 +88,7 @@ export function usePipeline() {
             buffer: copy.buffer,
             settings,
             reportProgress: !!opts?.onProgress,
+            outputMode: opts?.outputMode,
           },
           [copy.buffer]
         );
@@ -100,7 +102,11 @@ export function usePipeline() {
 
   /** Debounced preview run. Resolves only for the most recent invocation. */
   const runPreview = useCallback(
-    (input: ImageData, settings: Settings): Promise<ImageData | null> => {
+    (
+      input: ImageData,
+      settings: Settings,
+      outputMode?: OutputMode
+    ): Promise<ImageData | null> => {
       return new Promise((resolve) => {
         if (debounceTimer.current) clearTimeout(debounceTimer.current);
         debounceTimer.current = setTimeout(() => {
@@ -108,7 +114,7 @@ export function usePipeline() {
           latestPreviewJob.current = myJob;
           // Re-register under a real job id inside dispatch; to keep the
           // "latest wins" guarantee we compare after resolution.
-          dispatch(input, settings).then((img) => {
+          dispatch(input, settings, { outputMode }).then((img) => {
             if (myJob !== latestPreviewJob.current) {
               resolve(null); // a newer preview superseded this one
             } else {

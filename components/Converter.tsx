@@ -27,6 +27,8 @@ export default function Converter() {
   const [previewOriginal, setPreviewOriginal] = useState<ImageData | null>(null);
   const [previewResult, setPreviewResult] = useState<ImageData | null>(null);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
+  // Preview view mode: the finished print, or the raw ink mask for line tuning.
+  const [viewMode, setViewMode] = useState<"result" | "mask">("result");
 
   const [fileName, setFileName] = useState<string>("image");
   const [dimensions, setDimensions] = useState<{ w: number; h: number } | null>(null);
@@ -51,12 +53,12 @@ export default function Converter() {
     }
   }, []);
 
-  // Live preview: re-run whenever the source or settings change.
+  // Live preview: re-run whenever the source, settings, or view mode change.
   useEffect(() => {
     if (!ready || !previewOriginal) return;
     let cancelled = false;
     setProcessing(true);
-    runPreview(previewOriginal, settings)
+    runPreview(previewOriginal, settings, viewMode)
       .then((img) => {
         if (cancelled || img === null) return; // superseded by a newer run
         setPreviewResult(img);
@@ -67,7 +69,7 @@ export default function Converter() {
     return () => {
       cancelled = true;
     };
-  }, [ready, previewOriginal, settings, runPreview]);
+  }, [ready, previewOriginal, settings, viewMode, runPreview]);
 
   const handleExport = useCallback(async () => {
     const bitmap = bitmapRef.current;
@@ -129,6 +131,8 @@ export default function Converter() {
             original={previewOriginal}
             result={previewResult}
             processing={processing}
+            viewMode={viewMode}
+            onViewModeChange={setViewMode}
           />
         ) : (
           <div className="converter__empty">
